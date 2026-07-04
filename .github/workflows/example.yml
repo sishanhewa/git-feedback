@@ -1,18 +1,22 @@
-# Testing Workflow
+# CI/CD pipeline for the testing branch
 
-name: Example
+name: Testing Branch Pipeline
 
 on:
   push:
     branches: [ testing ]
 
+permissions:
+  contents: read
+  pull-requests: write
+
 jobs:
   build:
+    name: Build
     runs-on: ubuntu-latest
-    # Build Project
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
         uses: actions/setup-node@v6
@@ -20,7 +24,7 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Cache Next.js build
+      - name: Restore Next.js cache
         uses: actions/cache@v6
         with:
           path: .next/cache
@@ -34,43 +38,44 @@ jobs:
 
       - name: Build project
         run: npm run build
-        env: 
+        env:
           ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
-      
-      - name: Upload build artifacts
+
+      - name: Upload build artifact
         uses: actions/upload-artifact@v6
         with:
           name: next-build
           path: .next
           include-hidden-files: true
           retention-days: 1
-  
+
   unit-test:
-    runs-on: ubuntu-latest
+    name: Unit tests
     needs: build
+    runs-on: ubuntu-latest
     outputs:
       summary: ${{ steps.run-tests.outputs.summary }}
-    steps :
+    steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: 'npm'
-      
+
       - name: Install dependencies
         run: npm ci
-      
+
       - name: Download build artifact
         uses: actions/download-artifact@v4
         with:
           name: next-build
           path: .next
-      
-      - name: Run unit tests
-        id: run-tests
+
+      - id: run-tests
+        name: Run unit tests
         run: |
           npm run test:unit -- --reporter=default --reporter=github-actions
           {
@@ -78,35 +83,34 @@ jobs:
             cat "$GITHUB_STEP_SUMMARY"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
-        env: 
-          ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
 
   integration-test:
-    runs-on: ubuntu-latest
+    name: Integration tests
     needs: build
+    runs-on: ubuntu-latest
     outputs:
       summary: ${{ steps.run-tests.outputs.summary }}
-    steps :
+    steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: 'npm'
-      
+
       - name: Install dependencies
         run: npm ci
-      
+
       - name: Download build artifact
         uses: actions/download-artifact@v4
         with:
           name: next-build
           path: .next
-      
-      - name: Run integration tests
-        id: run-tests
+
+      - id: run-tests
+        name: Run integration tests
         run: |
           npm run test:integration -- --reporter=default --reporter=github-actions
           {
@@ -114,13 +118,12 @@ jobs:
             cat "$GITHUB_STEP_SUMMARY"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
-        env: 
-          ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
-  
+
   create-pr:
-    runs-on: ubuntu-latest
-    needs: [integration-test , unit-test]
+    name: Create Release PR
+    needs: [unit-test, integration-test]
     if: github.ref == 'refs/heads/testing'
+    runs-on: ubuntu-latest
     steps:
       - name: Create Pull Request
         uses: actions/github-script@v7
@@ -131,15 +134,14 @@ jobs:
           script: |
             const unitSummary = process.env.UNIT_SUMMARY;
             const integrationSummary = process.env.INTEGRATION_SUMMARY;
-            
-            // List all open PRs to find if one already exists for testing -> release
+
             const { data: openPrs } = await github.rest.pulls.list({
               owner: context.repo.owner,
               repo: context.repo.repo,
               base: 'release',
               state: 'open'
             });
-            
+
             const existingPr = openPrs.find(pr => pr.head.ref === 'testing');
             if (existingPr) {
               console.log(`Closing existing PR #${existingPr.number} before creating a new one...`);
@@ -150,7 +152,7 @@ jobs:
                 state: 'closed'
               });
             }
-            
+
             console.log('Creating new Pull Request...');
             await github.rest.pulls.create({
               owner: context.repo.owner,
